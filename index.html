@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <title>蜂巢網路：穩定重裝版</title>
+    <style>
+        body { 
+            margin: 0; padding: 0; 
+            background-color: #0b0c10; 
+            color: #66fcf1; 
+            font-family: 'Trebuchet MS', sans-serif; 
+            display: flex; justify-content: center; align-items: center; 
+            height: 100vh; overflow: hidden; user-select: none; 
+        }
+        canvas { 
+            background-color: #1f2833; 
+            border: 3px solid #45a29e; 
+            cursor: crosshair; 
+        }
+    </style>
+</head>
+<body oncontextmenu="return false;">
+<canvas id="gameCanvas" width="480" height="700"></canvas>
+<script>
+    const canvas = document.getElementById('gameCanvas'); 
+    const ctx = canvas.getContext('2d');
+    
+    let gameState = 0; let score = 0; let level = 1; let hp = 5;
+    let mouseX = canvas.width/2, mouseY = 100; 
+    let isCommanding = false; 
+
+    // 【終極防卡頓限制】：同畫面最多 12 發子彈
+    const MAX_BULLETS = 12;
+
+    const keys = {ArrowUp:false, ArrowDown:false, ArrowLeft:false, ArrowRight:false, w:false, a:false, s:false, d:false};
+
+    function drawHexagon(x, y, size, fillStyle) {
+        ctx.fillStyle = fillStyle;
+        ctx.beginPath();
+        for (let i = 0; i < 6; i++) {
+            let angle = (Math.PI / 3) * i;
+            ctx.lineTo(x + size * Math.cos(angle), y + size * Math.sin(angle));
+        }
+        ctx.closePath();
+        ctx.fill();
+    }
+
+    const player = {
+        x: canvas.width/2, y: canvas.height-80, width: 30, speed: 6, cooldown: 0,
+        update: function() {
+            if((keys.ArrowUp||keys.w) && this.y-20>0) this.y-=this.speed;
+            if((keys.ArrowDown||keys.s) && this.y+20<canvas.height) this.y+=this.speed;
+            if((keys.ArrowLeft||keys.a) && this.x-20>0) this.x-=this.speed;
+            if((keys.ArrowRight||keys.d) && this.x+20<canvas.width) this.x+=this.speed;
+            
+            this.cooldown--;
+            // 只有在子彈數量低於上限時才能發射
+            if(this.cooldown <= 0 && bullets.length < MAX_BULLETS) { 
+                bullets.push({x:this.x, y:this.y, width: 4, height: 15, speed: 15, type: 'player'}); 
+                this.cooldown = 40; // 玩家射速大幅調慢
+            }
+        },
+        draw: function() {
+            drawHexagon(this.x, this.y, 18, "#66fcf1");
+            drawHexagon(this.x, this.y, 8, "#0b0c10"); 
+        }
+    };
+
+    const drones = [
+        { x:player.x-40, y:player.y, offsetX:-35, offsetY:-15, cooldown:0 },
+        { x:player.x+40, y:player.y, offsetX:35, offsetY:-15, cooldown:25 } 
+    ];
+
+    let bullets=[], enemies=[]; 
+    const boss = { active:false, hp:150, maxHp:150, x:240, y:120, width:120, speedX: 2.0 };
+    
+    window.addEventListener('mousemove', (e) => { let rect=canvas.getBoundingClientRect(); mouseX=e.clientX-rect.left; mouseY=e.clientY-rect.top; });
+    canvas.addEventListener('mousedown', (e) => { 
+        if (e.button === 0) {
+            if (gameState === 0 || gameState === 2 || gameState === 4) startGame();
+            else if (gameState === 1) isCommanding = true; 
+        }
+    });
+    canvas.addEventListener('mouseup', (e) => { if(e.button===0) isCommanding=false; });
+    window.addEventListener('keydown', (e) => { if(keys.hasOwnProperty(e.key)) keys[e.key]=true; });
+    window.addEventListener('keyup', (e) => { if(keys.hasOwnProperty(e.key)) keys[e.key]=false; });
+
+    function startGame() { 
+        gameState=1; score=0; level=1; hp=5; 
+        player.x=canvas.width/2; player.y=canvas.height-80; 
+        drones[0].x = player.x - 40; drones[1].x = player.x + 40;
+        bullets=[]; enemies=[]; boss.active=false; isCommanding=false;
+    }
+    
+    function gameLoop() {
+        // 最簡單乾淨的背景填充，完全不吃效能
+        ctx.fillStyle="#1f2833"; ctx.fillRect(0,0,canvas.width,canvas.height);
+
+        if(gameState===0) { 
+            drawHexagon(canvas.width/2, canvas.height/2 - 50, 60, "#45a29e");
+            ctx.fillStyle="#0b0c10"; ctx.textAlign="center"; 
+            ctx.font="bold 30px sans-serif"; ctx.fillText("HIVE", canvas.width/2, canvas.height/2 - 40); 
+            
+            ctx.fillStyle="#66fcf1"; 
+            ctx.font="bold 35px 'Trebuchet MS'"; ctx.fillText("無人機網路：重裝版", canvas.width/2, 180); 
+            
+            if (Math.floor(Date.now() / 600) % 2 === 0) {
+                ctx.fillText(">> 點擊畫面任意處啟動 <<", canvas.width/2, canvas.height - 100); 
+            }
+            ctx.fillStyle="#c5c6c7"; ctx.font="16px sans-serif";
+            ctx.fillText("WASD: 移動 | 滑鼠左鍵拖曳: 指揮無人機", canvas.width/2, canvas.height - 60);
+        } 
+        else if(gameState===1) {
+            player.update(); player.draw();
+            
+            if(isCommanding) {
+                ctx.beginPath(); ctx.arc(mouseX, mouseY, 15, 0, Math.PI*2); 
+                ctx.strokeStyle="#66fcf1"; ctx.stroke();
+            }
+
+            // 無人機邏輯
+            drones.forEach(d => {
+                let targetX = isCommanding ? mouseX + d.offsetX : player.x + d.offsetX;
+                let targetY = isCommanding ? mouseY + d.offsetY : player.y - 30;
+                
+                d.x += (targetX - d.x) * 0.15; d.y += (targetY - d.y) * 0.15;
+                drawHexagon(d.x, d.y, 10, "#45a29e");
+                
+                d.cooldown--;
+                if(d.cooldown <= 0 && bullets.length < MAX_BULLETS) {
+                    bullets.push({x:d.x, y:d.y, width: 8, height: 25, speed: 22, type: 'drone'}); // 無人機子彈變大變快
+                    d.cooldown = 50; // 【射速極限調慢】：大幅減少子彈數量
+                }
+            });
+
+            if(!boss.active && enemies.length < 4 && Math.random() < 0.03) {
+                let s = Math.random()*10 + 15; 
+                // 敵人血量統一設為 5
+                enemies.push({x:Math.random()*(canvas.width-s*2)+s, y:-s, size:s, speed:Math.random()*1.5+1.5, hp: 5});
+            }
+
+            // 繪製子彈 (極簡效能版)
+            ctx.fillStyle = "#66fcf1";
+            ctx.beginPath();
+            for(let i=bullets.length-1; i>=0; i--) {
+                let b=bullets[i]; b.y-=b.speed;
+                ctx.rect(b.x-b.width/2, b.y-b.height/2, b.width, b.height); 
+                if(b.y < -50) bullets.splice(i,1);
+            }
+            ctx.fill();
+
+            // 處理怪
+            for(let i=enemies.length-1; i>=0; i--) {
+                let e=enemies[i]; e.y+=e.speed;
+                drawHexagon(e.x, e.y, e.size, "#ff4b4b"); 
+                
+                for(let j=bullets.length-1; j>=0; j--){
+                    if(Math.abs(bullets[j].x-e.x) < e.size && Math.abs(bullets[j].y-e.y) < e.size) {
+                        // 【傷害大幅提升】：無人機一發扣 5 滴血 (秒殺)，玩家扣 2 滴血
+                        e.hp -= (bullets[j].type==='drone' ? 5 : 2); 
+                        bullets.splice(j,1); 
+                        if(e.hp <= 0) {
+                            enemies.splice(i,1); score+=10; 
+                            if(score>=200 && !boss.active) { boss.active=true; enemies=[]; }
+                            break;
+                        }
+                    }
+                }
+                if(enemies[i] && Math.abs(player.x-e.x)<18+e.size && Math.abs(player.y-e.y)<18+e.size) { hp--; enemies.splice(i,1); if(hp<=0) gameState=2; }
+                if(enemies[i] && e.y>canvas.height+50) {hp--; enemies.splice(i,1); if(hp<=0) gameState=2;}
+            }
+
+            if(boss.active) {
+                boss.x+=boss.speedX; if(boss.x<boss.width/2 || boss.x>canvas.width-boss.width/2) boss.speedX*=-1;
+                drawHexagon(boss.x, boss.y, boss.width/2, "#ff4b4b");
+                drawHexagon(boss.x, boss.y, boss.width/4, "#1f2833");
+                
+                ctx.fillStyle="#550000"; ctx.fillRect(boss.x-boss.width/2, boss.y+boss.width/2+10, boss.width, 8);
+                ctx.fillStyle="#00FF00"; ctx.fillRect(boss.x-boss.width/2, boss.y+boss.width/2+10, boss.width*(boss.hp/boss.maxHp), 8);
+                
+                for(let j=bullets.length-1; j>=0; j--){
+                    if(Math.abs(bullets[j].x-boss.x)<boss.width/2 && Math.abs(bullets[j].y-boss.y)<boss.width/2) {
+                        boss.hp -= (bullets[j].type==='drone' ? 5 : 2); // 打 Boss 一樣高傷害
+                        bullets.splice(j,1); score+=5; 
+                        if(boss.hp<=0) {boss.active=false; score+=1000; gameState=4;}
+                    }
+                }
+            }
+            
+            // HUD UI
+            ctx.fillStyle = "rgba(11, 12, 16, 0.9)";
+            ctx.fillRect(canvas.width/2 - 120, 10, 240, 40);
+            ctx.strokeStyle = "#45a29e"; ctx.strokeRect(canvas.width/2 - 120, 10, 240, 40);
+            
+            ctx.fillStyle="#66fcf1"; ctx.textAlign="center"; ctx.font="18px 'Trebuchet MS'"; 
+            ctx.fillText("SCORE: " + score, canvas.width/2 - 50, 36); 
+            ctx.fillStyle="#ff4b4b"; 
+            ctx.fillText("CORE: " + hp, canvas.width/2 + 50, 36);
+        }
+        else if(gameState===2) { 
+            ctx.fillStyle="#ff4b4b"; ctx.textAlign="center"; ctx.font="bold 40px 'Trebuchet MS'"; ctx.fillText("SYSTEM FAILURE", canvas.width/2, canvas.height/2); 
+            ctx.fillStyle="#c5c6c7"; ctx.font="20px sans-serif"; ctx.fillText("點擊畫面重新啟動", canvas.width/2, canvas.height/2+40); 
+        }
+        else if(gameState===4) { 
+            ctx.fillStyle="#66fcf1"; ctx.textAlign="center"; ctx.font="bold 40px 'Trebuchet MS'"; ctx.fillText("HIVE SECURED", canvas.width/2, canvas.height/2); 
+            ctx.fillStyle="#c5c6c7"; ctx.font="20px sans-serif"; ctx.fillText("點擊畫面重新開始", canvas.width/2, canvas.height/2+40); 
+        }
+        requestAnimationFrame(gameLoop);
+    } 
+    gameLoop();
+</script>
+</body>
+</html>
